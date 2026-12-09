@@ -28,7 +28,7 @@ requirements:
     - libboost-devel
     - libtiff
     - fftw
-    - libcufft-dev # [(cuda_compiler_version or "").startswith("12")]
+    - libcufft-dev  # [(cuda_compiler_version or "None").split(".")[0] in ("12", "13")]
   run:
 
 test:
