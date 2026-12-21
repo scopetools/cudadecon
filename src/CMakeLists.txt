@@ -14,6 +14,12 @@ cmake_minimum_required (VERSION 3.20)
 # cmake_policy(SET CMP0054 OLD) #Set IF statements to dereference variables like in CMAKE version < 3.1
 # cmake_policy(SET CMP0012 NEW) #Set IF statements to use values of numbers and booleans rather than pretend that they could be variables
 
+# Default to every major arch the toolkit supports, but let the caller override
+# (-DCMAKE_CUDA_ARCHITECTURES=...) e.g. to target one GPU. Must precede project().
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES all-major)
+endif()
+
 project (cudaDecon VERSION 0.7.0 LANGUAGES CXX CUDA)
 set(CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 
@@ -125,7 +131,6 @@ find_package(Boost REQUIRED COMPONENTS program_options filesystem system)
 
 find_package(CUDAToolkit REQUIRED)
 message(STATUS "CUDA version : ${CMAKE_CUDA_COMPILER_VERSION}")
-set(CMAKE_CUDA_ARCHITECTURES all-major)
 
 
 ######################## Render version.h ############################
