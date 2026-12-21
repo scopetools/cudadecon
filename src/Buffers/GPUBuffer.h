@@ -132,8 +132,6 @@ class GPUBuffer : public Buffer {
 	bool UseCudaHostOnly_;
 };
 
-#endif
-
 
 #define CUDA_ERROR_CHECK
 #define CudaCheckError()    __cudaCheckError( __FILE__, __LINE__ )
@@ -162,3 +160,4 @@ inline void __cudaCheckError( const char *file, const int line )
     return;
 }
 
+#endif  // GPU_BUFFER_H

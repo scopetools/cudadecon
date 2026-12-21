@@ -201,11 +201,7 @@ void affine_GPU(cudaArray *cuArray, int nx, int ny, int nz, float *result,
 void affine_GPU_RA(cudaArray *cuArray, int nx, int ny, int nz, float dx,
                    float dy, float dz, float *result, GPUBuffer &affMat);
 
-void camcor_GPU(CamcorContext* ctx, GPUBuffer &outBuf);
-
-void setupCamCor(CamcorContext* ctx, float *h_caparam);
-
-void setupData(CamcorContext* ctx, unsigned *h_data);
+void camcor_GPU(CamcorContext *ctx, GPUBuffer &inBuf, GPUBuffer &outBuf);
 
 void cropGPU(GPUBuffer &inBuf, int nx, int ny, int nz, int new_nx, int new_ny,
              int new_nz, GPUBuffer &outBuf);
