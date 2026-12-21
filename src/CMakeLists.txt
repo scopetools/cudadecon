@@ -10,7 +10,8 @@
 ######################################################################
 
 
-cmake_minimum_required (VERSION 3.20)
+# 3.23 is the first release that understands CMAKE_CUDA_ARCHITECTURES=all-major
+cmake_minimum_required (VERSION 3.23)
 # cmake_policy(SET CMP0054 OLD) #Set IF statements to dereference variables like in CMAKE version < 3.1
 # cmake_policy(SET CMP0012 NEW) #Set IF statements to use values of numbers and booleans rather than pretend that they could be variables
 
@@ -27,6 +28,14 @@ set(CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_compile_definitions(cimg_display=0)
+
+# CUDA 13's CCCL (thrust/cub) requires C++17 (MSVC defaults to C++14) and
+# MSVC's standards-conforming preprocessor
+set(CMAKE_CUDA_STANDARD 17)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/Zc:preprocessor>)
+endif()
 
 
 ######################################################################
@@ -127,7 +136,11 @@ find_library(TIFF_LIBRARIES tiff
 message(STATUS "Tiff Library: " ${TIFF_LIBRARIES})
 message(STATUS "FFTW3 Library: " ${FFTW3F_LIBRARY})
 
-find_package(Boost REQUIRED COMPONENTS program_options filesystem system)
+# Boost.System has been header-only since 1.69 and we don't need its library.
+# Don't ask for it: some Boost builds (e.g. conda-forge's 1.90) don't ship a
+# boost_system CMake config, which makes find_package fail.
+# Use the imported targets: they work with both FindBoost and BoostConfig.
+find_package(Boost REQUIRED COMPONENTS program_options filesystem)
 
 find_package(CUDAToolkit REQUIRED)
 message(STATUS "CUDA version : ${CMAKE_CUDA_COMPILER_VERSION}")
@@ -248,10 +261,8 @@ target_link_libraries(
   ${FFTW3F_LIBRARY}
   ${FFTW3F_THREADS_LIBRARY}
   # ${X11_X11_LIB}
-  ${Boost_PROGRAM_OPTIONS_LIBRARY}
-  ${Boost_FILESYSTEM_LIBRARY}
-  ${Boost_PREDICATE_LIBRARY}
-  ${Boost_SYSTEM_LIBRARY}
+  Boost::program_options
+  Boost::filesystem
   ${TIFF_LIBRARIES}
   CUDA::cufft
   )
@@ -265,7 +276,7 @@ target_link_libraries(
   ${FFTW3F_LIBRARY}
   ${FFTW3F_THREADS_LIBRARY}
   # ${X11_X11_LIB}
-  ${Boost_PROGRAM_OPTIONS_LIBRARY}
+  Boost::program_options
   ${TIFF_LIBRARIES}
 )
 
@@ -276,10 +287,8 @@ target_link_libraries(
   ${FFTW3F_LIBRARY}
   ${FFTW3F_THREADS_LIBRARY}
   # ${X11_X11_LIB}
-  ${Boost_PROGRAM_OPTIONS_LIBRARY}
-  ${Boost_FILESYSTEM_LIBRARY}
-  ${Boost_PREDICATE_LIBRARY}
-  ${Boost_SYSTEM_LIBRARY}
+  Boost::program_options
+  Boost::filesystem
   ${TIFF_LIBRARIES}
   CUDA::cufft
 )
