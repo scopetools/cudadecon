@@ -21,7 +21,7 @@ if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES all-major)
 endif()
 
-project (cudaDecon VERSION 0.7.0 LANGUAGES CXX CUDA)
+project (cudaDecon VERSION 0.8.0 LANGUAGES CXX CUDA)
 set(CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 
 # set -fPIC for all targets (for shared libraries)
