@@ -714,9 +714,87 @@ void RL_cleanup()
   cufftDestroy(rfftplanInvGPU);
 }
 
+// Camera correction state, created by camcor_interface_init().
+// A plain pointer on purpose: a static destructor would free GPU memory at
+// process exit, possibly after the CUDA runtime has shut down.
+static CamcorContext *camcorContext = nullptr;
+
+static void camcor_release()
+{
+  CamcorContext *ctx = camcorContext;
+  camcorContext = nullptr;
+  delete ctx;
+}
+
 void cuda_reset()
 {
+  // free our device memory first: it is invalid after cudaDeviceReset()
+  try {
+    camcor_release();
+  } catch (std::exception &e) {
+    std::cerr << "cuda_reset: " << e.what() << std::endl;
+  }
   cudaDeviceReset();
+}
+
+//! Prepare camera correction for stacks of nz planes of ny * nx pixels.
+/*!
+ * camparam: 3 * ny * nx floats, the planes a, b and offset (see camcor.cu).
+ * Replaces any previous camcor setup. Returns 1 on success, 0 on failure.
+ */
+int camcor_interface_init(int nx, int ny, int nz,
+                          const float * const camparam)
+{
+  try {
+    camcor_release();
+    if (nx <= 0 || ny <= 0 || nz <= 0 || camparam == nullptr) {
+      std::cerr << "camcor_interface_init: invalid arguments" << std::endl;
+      return 0;
+    }
+    camcorContext = new CamcorContext(nx, ny, nz, camparam);
+    return 1;
+  } catch (std::exception &e) {
+    std::cerr << "camcor_interface_init: " << e.what() << std::endl;
+    return 0;
+  }
+}
+
+//! Correct one stack; nx, ny and nz must match camcor_interface_init().
+/*!
+ * result: pre-allocated, nx * ny * nz unsigned shorts.
+ * Returns 1 on success, 0 on failure.
+ */
+int camcor_interface(const unsigned short * const raw_data,
+                     int nx, int ny, int nz,
+                     unsigned short * const result)
+{
+  CamcorContext *ctx = camcorContext;
+  if (!ctx) {
+    std::cerr << "camcor_interface: call camcor_interface_init first" << std::endl;
+    return 0;
+  }
+  if ((unsigned)nx != ctx->nx || (unsigned)ny != ctx->ny || (unsigned)nz != ctx->nz) {
+    std::cerr << "camcor_interface: stack is " << nx << "x" << ny << "x" << nz
+              << " (nx x ny x nz) but camcor was initialized for "
+              << ctx->nx << "x" << ctx->ny << "x" << ctx->nz << std::endl;
+    return 0;
+  }
+  try {
+    size_t nbytes = ctx->raw.getSize();
+    cudaError_t err = cudaMemcpy(ctx->raw.getPtr(), raw_data, nbytes, cudaMemcpyHostToDevice);
+    if (err == cudaSuccess) {
+      camcor_GPU(ctx, ctx->raw, ctx->result);
+      err = cudaMemcpy(result, ctx->result.getPtr(), nbytes, cudaMemcpyDeviceToHost);
+    }
+    if (err != cudaSuccess) {
+      std::cerr << "camcor_interface: " << cudaGetErrorString(err) << std::endl;
+      return 0;
+    }
+    return 1;
+  } catch (std::exception &e) {
+    std::cerr << "camcor_interface: " << e.what() << std::endl;
+    return 0;
+  }
 }
 
 

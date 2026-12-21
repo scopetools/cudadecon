@@ -1,122 +1,80 @@
+// Camera correction for the "residual pixel" artifact of sCMOS (Flash4)
+// cameras: each pixel retains a fraction of the previous frame's signal.
+// See LLSpy's camera calibration for how the a, b and offset parameters are
+// measured.
+//
+// For every voxel:
+//   out = voxel - offset - 0.9 * a * (1 - exp(-b * (previous - offset)))
+// where "previous" is the same pixel in the previous plane (z - 1). The first
+// plane uses the last plane as its previous plane, as cudaDecon <= 0.6.2 did
+// (it read the data through a wrapping texture).
+
 #include <GPUBuffer.h>
 
+#include <stdexcept>
+#include <string>
+
 #include "camcor_context.h"
-#include "cutilSafeCall.h"
 
-__host__ void setupCamCor(CamcorContext* context, float* h_camparam) {
-  if (!context) return;  // check for null pointer
-
-  int nx = context->nx;
-  int ny = context->ny;
-
-  // Allocate CUDA array in device memory
-  cudaChannelFormatDesc channelDesc = cudaCreateChannelDesc<float>();
-  cudaArray* d_camparamArray;
-  cudaExtent extent = make_cudaExtent(nx, ny, 3);
-  cudaMalloc3DArray(&d_camparamArray, &channelDesc, extent);
-
-  // Copy host camparams to device memory
-  cudaMemcpy3DParms parms = {0};
-  parms.srcPtr = make_cudaPitchedPtr(h_camparam, nx * sizeof(float), nx, ny);
-  parms.dstArray = d_camparamArray;
-  parms.extent = extent;
-  parms.kind = cudaMemcpyHostToDevice;
-  cudaMemcpy3D(&parms);
-
-  // Create texture object
-  cudaResourceDesc resDesc = {};
-  resDesc.resType = cudaResourceTypeArray;
-  resDesc.res.array.array = d_camparamArray;
-
-  cudaTextureDesc texDesc;
-  memset(&texDesc, 0, sizeof(texDesc));
-  texDesc.addressMode[0] = cudaAddressModeBorder;
-  texDesc.addressMode[1] = cudaAddressModeBorder;
-  texDesc.addressMode[2] = cudaAddressModeBorder;
-  texDesc.filterMode = cudaFilterModePoint;
-  texDesc.readMode = cudaReadModeElementType;
-  texDesc.normalizedCoords = 0;
-
-  cudaCreateTextureObject(&context->camparam_texObj, &resDesc, &texDesc, NULL);
+// Throw instead of exit(): this code runs inside libcudaDecon, usually loaded
+// by Python, and the C interface turns exceptions into an error return value.
+static void camcorCheck(cudaError_t err, const char *what) {
+  if (err != cudaSuccess) {
+    throw std::runtime_error(std::string("camcor: ") + what + ": " +
+                             cudaGetErrorString(err));
+  }
 }
 
-__host__ void setupData(CamcorContext* context, unsigned* h_data) {
-  int nx = context->nx;
-  int ny = context->ny;
-  int nz = context->nz;
-
-  // Allocate CUDA array in device memory
-  cudaChannelFormatDesc channelDesc = cudaCreateChannelDesc<unsigned>();
-  cudaArray* d_dataArray;
-  cudaExtent extent = make_cudaExtent(nx, ny, nz);
-  cudaMalloc3DArray(&d_dataArray, &channelDesc, extent);
-
-  // Copy host data to device memory
-  cudaMemcpy3DParms parms = {0};
-  parms.srcPtr = make_cudaPitchedPtr(h_data, nx * sizeof(unsigned), nx, ny);
-  parms.dstArray = d_dataArray;
-  parms.extent = extent;
-  parms.kind = cudaMemcpyHostToDevice;
-  cudaMemcpy3D(&parms);
-
-  // Define resource descriptor
-  cudaResourceDesc resDesc = {};
-  resDesc.resType = cudaResourceTypeArray;
-  resDesc.res.array.array = d_dataArray;
-
-  // Define texture descriptor
-  cudaTextureDesc texDesc = {};
-  texDesc.addressMode[0] = cudaAddressModeWrap;
-  texDesc.addressMode[1] = cudaAddressModeWrap;
-  texDesc.addressMode[2] = cudaAddressModeWrap;
-  texDesc.filterMode = cudaFilterModePoint;
-  texDesc.readMode = cudaReadModeElementType;
-  texDesc.normalizedCoords = 1;
-
-  // Create texture object
-  cudaCreateTextureObject(&context->data_texObj, &resDesc, &texDesc, nullptr);
+CamcorContext::CamcorContext(unsigned nx, unsigned ny, unsigned nz,
+                             const float *h_camparam)
+    : nx(nx),
+      ny(ny),
+      nz(nz),
+      camparam(size_t(3) * nx * ny * sizeof(float), 0, false),
+      raw(size_t(nx) * ny * nz * sizeof(unsigned short), 0, false),
+      result(size_t(nx) * ny * nz * sizeof(unsigned short), 0, false) {
+  camcorCheck(cudaMemcpy(camparam.getPtr(), h_camparam, camparam.getSize(),
+                         cudaMemcpyHostToDevice),
+              "copying camparam to GPU");
 }
 
 __global__ void camcor_kernel(unsigned nx, unsigned ny, unsigned nz,
-                              cudaTextureObject_t camparam_texObj, cudaTextureObject_t data_texObj,
-                              unsigned short* output) {
-  unsigned int x = blockIdx.x * blockDim.x + threadIdx.x;
-  unsigned int y = blockIdx.y * blockDim.y + threadIdx.y;
-  unsigned int z = blockIdx.z * blockDim.z + threadIdx.z;
+                              const float *__restrict__ camparam,
+                              const unsigned short *__restrict__ data,
+                              unsigned short *__restrict__ output) {
+  unsigned x = blockIdx.x * blockDim.x + threadIdx.x;
+  unsigned y = blockIdx.y * blockDim.y + threadIdx.y;
+  unsigned z = blockIdx.z * blockDim.z + threadIdx.z;
 
   if (x >= nx || y >= ny || z >= nz) {
     return;
   }
 
-  // normalize coordinates
-  float u = (x + 0.5) / (float)nx;
-  float v = (y + 0.5) / (float)ny;
-  float w = (z + 0.5) / (float)nz;
-  float wp = (z - 0.5) / (float)nz;
+  size_t nxy = size_t(nx) * ny;
+  size_t ixy = size_t(y) * nx + x;
+  unsigned zprev = (z == 0) ? nz - 1 : z - 1;
 
-  float a = tex3D<float>(camparam_texObj, x, y, 0);
-  float b = tex3D<float>(camparam_texObj, x, y, 1);
-  float offset = tex3D<float>(camparam_texObj, x, y, 2);
+  float a = camparam[ixy];
+  float b = camparam[nxy + ixy];
+  float offset = camparam[2 * nxy + ixy];
 
-  unsigned voxel = tex3D<unsigned int>(data_texObj, u, v, w);
-  unsigned previousvoxel = tex3D<unsigned int>(data_texObj, u, v, wp);
+  unsigned voxel = data[z * nxy + ixy];
+  unsigned previousvoxel = data[zprev * nxy + ixy];
 
-  unsigned int i = z * ny * nx + y * nx + x;
-  output[i] =
-      (unsigned short)voxel - offset - 0.9f * a * (1 - expf(-b * (previousvoxel - offset)));
-  output[i] = output[i] > 0 ? output[i] : 0;
+  float val = voxel - offset - 0.9f * a * (1 - expf(-b * (previousvoxel - offset)));
+  // clamp to the uint16 range, truncating like a float -> integer cast
+  output[z * nxy + ixy] = (unsigned short)fminf(fmaxf(val, 0.f), 65535.f);
 }
 
-__host__ void camcor_GPU(CamcorContext* context, GPUBuffer& outBuf) {
-  unsigned nx = context->nx;
-  unsigned ny = context->ny;
-  unsigned nz = context->nz;
-
+__host__ void camcor_GPU(CamcorContext *ctx, GPUBuffer &inBuf, GPUBuffer &outBuf) {
   dim3 dimBlock(16, 16, 1);
-  dim3 dimGrid((nx + dimBlock.x - 1) / dimBlock.x, (ny + dimBlock.y - 1) / dimBlock.y,
-               (nz + dimBlock.z - 1) / dimBlock.z);
+  dim3 dimGrid((ctx->nx + dimBlock.x - 1) / dimBlock.x,
+               (ctx->ny + dimBlock.y - 1) / dimBlock.y,
+               (ctx->nz + dimBlock.z - 1) / dimBlock.z);
 
-  camcor_kernel<<<dimGrid, dimBlock>>>(nx, ny, nz, context->camparam_texObj, context->data_texObj,
-                                       (unsigned short*)outBuf.getPtr());
-  // CudaCheckError();
+  camcor_kernel<<<dimGrid, dimBlock>>>(ctx->nx, ctx->ny, ctx->nz,
+                                       (const float *)ctx->camparam.getPtr(),
+                                       (const unsigned short *)inBuf.getPtr(),
+                                       (unsigned short *)outBuf.getPtr());
+  camcorCheck(cudaGetLastError(), "launching camcor_kernel");
 }
