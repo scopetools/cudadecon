@@ -21,7 +21,7 @@ requirements:
     - {{ compiler('c') }}
     - {{ compiler('cxx') }}
     - {{ compiler('cuda') }}
-    - cmake >=3.18
+    - cmake >=3.23
     - make  # [not win]
     - libgomp  # [linux]
   host:
