@@ -32,7 +32,17 @@ conda distributions so you don't need to install the CUDA toolkit separately.
 If desired, you may specify `cuda-version` as follows:
 
 ```sh
-conda install -c conda-forge cudadecon cuda-version=<11 or 12>
+conda install -c conda-forge cudadecon cuda-version=<12 or 13>
+```
+
+**Older GPUs (Maxwell, Pascal, Volta):** CUDA 13 dropped support for GPUs with
+compute capability below 7.5 (e.g. GTX 10xx, Quadro P-series, Tesla V100), so
+the CUDA 13 builds won't run on them ("no kernel image is available"). Recent
+drivers report CUDA 13 support even on these GPUs, so conda may pick the CUDA 13
+build anyway. If you have one of these GPUs, install the CUDA 12 build:
+
+```sh
+conda install -c conda-forge cudadecon cuda-version=12
 ```
 
 You should also ensure that you have the
