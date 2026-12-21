@@ -63,72 +63,40 @@ cudaDecon --help
 
 If you simply wish to use this package, it is best to install the precompiled binaries from conda as [described above](#install)
 
-To build the source locally, you have two options:
+The easiest way to build from source is with [pixi](https://pixi.sh), which
+installs the same conda-forge toolchain (compilers, CUDA, boost, libtiff, fftw)
+that the [conda-forge feedstock](https://github.com/conda-forge/cudadecon-feedstock)
+uses. You don't need a GPU to compile, only to run. On Windows you also need
+[Visual Studio 2022](https://visualstudio.microsoft.com/downloads) (or its
+Build Tools) with the C++ workload.
 
-### 1. Build using `run_docker_build`
+```sh
+pixi run build             # CUDA 13 (default environment)
+pixi run -e cuda12 build   # CUDA 12.9
+pixi run build 86          # only compile for one GPU architecture (much faster)
 
-With docker installed, use `.scripts/run_docker_build.sh` with one of the
-configs available in `.ci_support`, for instance:
-
-```shell
-CONFIG=linux_64_cuda_compiler_version10.2 .scripts/run_docker_build.sh
+pixi run cudaDecon --help  # the build is installed into the pixi environment
+pixi shell                 # or open a shell with it on PATH
 ```
 
-### 2. using cmake directly
+`pixi run check-exports` (linux) checks that `libcudaDecon` and
+`libradialft` still export every C function that the python wrappers use.
 
-This package depends on boost, libtiff, fftw, and cuda.
+### Without pixi
 
-Here we create a dedicated conda environment with all of the build dependencies
-installed, and then use cmake directly.  This method is faster and creates an
-immediately useable binary (i.e. it is better for iteration if you're changing
-the source code), but requires that you set up build dependencies correctly.
+Create a conda environment with the build dependencies, then use cmake directly:
 
-1. install conda ([miniconda](https://docs.conda.io/en/latest/miniconda.html) or [miniforge](https://github.com/conda-forge/miniforge))
-1. (*windows only*) install [build tools for
-   VisualStudio](https://visualstudio.microsoft.com/downloads)
-   2019.  For linux, all necessary build tools will be installed by conda.
+```sh
+conda create -n build -c conda-forge cxx-compiler cuda-nvcc cuda-cudart-dev libcufft-dev \
+    libboost-devel libtiff fftw "cmake>=3.23" ninja
+conda activate build
+cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
 
-1. create a new conda environment with all of the dependencies installed
-
-    ```sh
-    conda config --add channels conda-forge
-    conda create -n build -y cmake libboost-devel libtiff fftw ninja cuda-nvcc libcufft-dev
-    conda activate build  
-    # you will need to reactivate the "build" environment each time you close the terminal
-    ```
-
-1. create a new `build` directory inside of the top level `cudaDecon` folder
-
-    ```sh
-    mkdir build  # inside the cudaDecon folder
-    cd build
-    ```
-
-1. (*windows only*) Activate your build tools (adjust the path to your
-   installation):
-
-    ```cmd
-    "C:\Program Files (x86)\Microsoft Visual Studio\2017\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
-    ```
-
-1. Run `cmake` and compile with `ninja` on windows or `make` on linux.
-
-    ```sh
-    # windows
-    cmake ../src -DCMAKE_BUILD_TYPE=Release -G "Ninja"
-    ninja
-
-    # linux
-    cmake ../src -DCMAKE_BUILD_TYPE=Release
-    make -j4
-    ```
-
-    *note that you can specify the CUDA version to use by using the
-    `-DCUDA_TOOLKIT_ROOT_DIR` flag*
-
-The binary will be written to `cudaDecon\build\<platform>-<compiler>-release`.
-If you change the source code, you can just rerun `ninja` or `make` and the
-binary will be updated.
+The binaries are written to `build/<platform>-<compiler>-release`.
+`CMAKE_CUDA_ARCHITECTURES` defaults to `all-major`; pass e.g.
+`-DCMAKE_CUDA_ARCHITECTURES=86` to compile for one GPU only.
 
 -----------------------
 

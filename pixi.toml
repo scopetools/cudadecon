@@ -1,0 +1,64 @@
+# Local development and CI builds, using the same conda-forge toolchain as
+# conda-forge/cudadecon-feedstock.
+#
+#   pixi run build                # CUDA 13, installs into the pixi env
+#   pixi run -e cuda12 build      # CUDA 12.9
+#   pixi run build 86             # only build for one GPU arch (faster)
+#   pixi run cudaDecon --help
+#
+# Windows also needs Visual Studio 2022 (or its Build Tools) with the C++ workload.
+
+[workspace]
+name = "cudadecon"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64", "win-64"]
+
+[dependencies]
+c-compiler = "*"
+cxx-compiler = "*"
+cuda-nvcc = "*"
+cuda-cudart-dev = "*"
+libcufft-dev = "*"
+libboost-devel = "*"
+libtiff = "*"
+fftw = "*"
+cmake = ">=3.23"
+ninja = "*"
+
+[feature.cuda12.dependencies]
+cuda-version = "12.9.*"
+
+[feature.cuda13.dependencies]
+cuda-version = "13.*"
+
+[environments]
+default = ["cuda13"]
+cuda12 = ["cuda12"]
+cuda13 = ["cuda13"]
+
+# Build into ./build and install into the pixi env, like a conda package.
+[tasks.build]
+args = [{ arg = "archs", default = "all-major" }]
+cmd = """\
+cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_ARCHITECTURES={{ archs }} \
+  -DCMAKE_PREFIX_PATH=$CONDA_PREFIX -DCMAKE_INSTALL_PREFIX=$CONDA_PREFIX \
+  -DCMAKE_INSTALL_RPATH=$CONDA_PREFIX/lib \
+&& cmake --build build && cmake --install build\
+"""
+
+[target.win-64.tasks.build]
+args = [{ arg = "archs", default = "all-major" }]
+cmd = """\
+cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_ARCHITECTURES={{ archs }} \
+  -DCMAKE_PREFIX_PATH=$CONDA_PREFIX/Library -DCMAKE_INSTALL_PREFIX=$CONDA_PREFIX/Library \
+&& cmake --build build && cmake --install build\
+"""
+
+# Quick check that everything built and runs (no GPU needed).
+[tasks.smoke]
+cmd = "cudaDecon --help && radialft --help"
+
+[target.linux.tasks.check-exports]
+cmd = "bash ci/check_exports.sh $CONDA_PREFIX/lib/libcudaDecon.so $CONDA_PREFIX/lib/libradialft.so"
