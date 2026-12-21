@@ -29,6 +29,11 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 add_compile_definitions(cimg_display=0)
 
+# CUDA 13's CCCL (thrust/cub) requires MSVC's standards-conforming preprocessor
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/Zc:preprocessor>)
+endif()
+
 
 ######################################################################
 #
